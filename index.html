@@ -614,6 +614,12 @@ body.museum #timer{display:none}
 .wb[data-msg]:active,.wb[data-no]:active{transform:translateY(0);filter:brightness(.95)}
 .wlAutoPic{display:flex;justify-content:center;margin:8px 0 4px}.wlAutoPic .wb.big{width:180px;min-height:82px;cursor:default}.wlAutoPic .wb.big .wm{width:34px;height:34px}
 .wlAutoTxt{font-size:16px;line-height:1.65;margin:10px 0 2px;word-break:keep-all}
+.wlMemMeta{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin:6px 0 2px;font-size:13.5px;color:#6b5a42}
+.wlMemKind{background:#a8462f;color:#fff4e2;font-weight:700;font-size:12px;padding:2px 8px;border-radius:999px;white-space:nowrap}
+.wlMemTag{border:1px solid #c9b48a;color:#7a2a1a;font-weight:700;font-size:12px;padding:1px 8px;border-radius:999px;white-space:nowrap;font-variant-numeric:tabular-nums}
+.wlMemProg{margin:8px 0 2px;font-size:13px;font-weight:700;color:#a8462f;font-variant-numeric:tabular-nums}
+.wlMemBtns{display:flex;justify-content:flex-end;gap:8px;margin-top:6px}
+.wlMemBtns .pbtn{white-space:nowrap;user-select:none}
 .wb::after{content:"";position:absolute;inset:0;background:radial-gradient(circle at 20% 30%,rgba(255,255,255,.08),transparent 40%),repeating-linear-gradient(90deg,rgba(0,0,0,.04) 0 2px,transparent 2px 7px);pointer-events:none}
 .wb.spacer{visibility:hidden;pointer-events:none;box-shadow:none}
 .wb .wm{flex:none;width:22px;height:22px}.wb .wm svg{width:100%;height:100%;display:block}
@@ -7928,23 +7934,49 @@ function wallRender(scroll) {
 const OPEN2045 = new Date(2045, 7, 15).getTime();
 const wallNow = () => Date.now() + (WALL.skew || 0); // 서버 시각이 있으면 서버 기준
 function wallLeft() { return '이번 게임에서만 보기'; }
-const WALL_MOTIF_STORY = [
-  { name: '붉은 벽돌', text: '1관은 1900년에 완공된 목포 일본영사관 건물이에요. 목포에서 가장 오래된 근대 건축물로, 붉은 벽돌과 흰 벽돌을 번갈아 쌓아 지었어요.' },
-  { name: '태극', text: '만세운동을 준비하던 사람들은 흰 천에 몰래 태극기를 그렸어요. 붙잡히면 큰 벌을 받을 수 있었지만 그 태극기를 들고 거리로 나왔어요.' },
-  { name: '무궁화', text: '무궁화는 우리나라를 상징하는 꽃이에요. 되찾은 나라를 오래 기억하자는 마음을 담은 무늬예요.' },
-  { name: '댕기', text: '정명여학교 학생들은 1919년 4월 8일 목포 만세운동에 함께했어요. 댕기 무늬는 그날 거리로 나온 여학생들을 기억하는 무늬예요.' },
-  { name: '4·8', text: '1919년 4월 8일, 정명여학교·영흥학교 학생들과 목포 사람들이 거리로 나와 "대한독립 만세"를 외쳤어요. 3·1 운동의 물결이 목포까지 이어진 날이에요.' },
-  { name: '별', text: '2045년 8월 15일은 광복 100주년이에요. 그날의 나에게 전할 마음을 상상해 보는 별이에요.' }
+/* 기억의 벽돌: 자동 벽돌마다 기억할 인물·장면·장소 하나 (보훈 자료실과 같은 공개 기록) */
+const WALL_MEMORY = [
+  { kind: '인물', who: '강석봉', sub: '1890 ~ 1956 · 정명여학교 한문 교사', tag: '1919년 4월 8일', text: '목포 4·8 만세운동을 계획하고 앞장섰어요. 일제의 재판에서 징역형을 받았고, 지금은 국립대전현충원 애국지사 묘역에 잠들어 있어요.' },
+  { kind: '인물', who: '곽희주', sub: '정명여학교 학생', tag: '1921년 만세운동', text: '친구들과 몰래 태극기를 만들어 목포 시내에서 만세를 불렀어요. 붙잡혀 감옥살이를 했고, 2012년 독립유공자로 기려졌어요.' },
+  { kind: '인물', who: '김나열', sub: '정명여학교 학생', tag: '1921년 만세운동', text: '친구들과 몰래 태극기를 만들어 목포 시내에서 만세를 불렀어요. 붙잡혀 감옥살이를 했고, 2012년 독립유공자로 기려졌어요.' },
+  { kind: '장면', who: '이름이 남지 않은 사람들', sub: '1919년 4월 8일 · 양동교회 앞', tag: '80여 명이 붙잡힘', text: '양동교회와 영흥학교·정명여학교를 중심으로 만세를 부른 날, 80여 명이 붙잡혀 갔어요. 다음 날에도 사람들은 붙잡힌 사람들을 풀어 달라며 다시 거리로 나왔어요.' },
+  { kind: '인물', who: '김옥실', sub: '정명여학교 학생', tag: '1921년 만세운동', text: '친구들과 몰래 태극기를 만들어 목포 시내에서 만세를 불렀어요. 붙잡혀 감옥살이를 했고, 2012년 독립유공자로 기려졌어요.' },
+  { kind: '장소', who: '3·1 독립운동 탑', sub: '유달산공원 안 (죽교동)', tag: '1983년 건립', text: '1919년 4월 8일 목포 만세운동의 정신을 잇기 위해 세운 탑이에요.' },
+  { kind: '인물', who: '박복술', sub: '정명여학교 학생', tag: '1921년 만세운동', text: '친구들과 몰래 태극기를 만들어 목포 시내에서 만세를 불렀어요. 붙잡혀 감옥살이를 했고, 2012년 독립유공자로 기려졌어요.' },
+  { kind: '인물', who: '박음전', sub: '정명여학교 학생', tag: '1921년 만세운동', text: '친구들과 몰래 태극기를 만들어 목포 시내에서 만세를 불렀어요. 붙잡혀 감옥살이를 했고, 2012년 독립유공자로 기려졌어요.' },
+  { kind: '장소', who: '양동교회 3·1운동 만세 시위지', sub: '양동 · 호남로 15', tag: '1919년 4월 8일', text: '교회와 학교 사람들이 함께 만세를 부른 곳이에요.' },
+  { kind: '인물', who: '이남순', sub: '정명여학교 학생', tag: '1921년 만세운동', text: '친구들과 몰래 태극기를 만들어 목포 시내에서 만세를 불렀어요. 붙잡혀 감옥살이를 했고, 2012년 독립유공자로 기려졌어요.' },
+  { kind: '인물', who: '주유금', sub: '정명여학교 학생', tag: '1921년 만세운동', text: '친구들과 몰래 태극기를 만들어 목포 시내에서 만세를 불렀어요. 붙잡혀 감옥살이를 했고, 2012년 독립유공자로 기려졌어요.' },
+  { kind: '장소', who: '독립 기념비', sub: '정명여자중학교 안 (양동)', tag: '정명여학교', text: '4·8 만세와 그 뒤 정명여학교 학생들의 독립운동을 새겨 둔 비석이에요.' }
 ];
+const WALL_SEEN = new Set();   // 이번 화면에서 열어 본 기록(저장하지 않음)
+const wallMemOf = no => ((no * 7) % WALL_MEMORY.length + WALL_MEMORY.length) % WALL_MEMORY.length;
 function wallShowAuto(node) {
-  const no = node.dataset.no | 0, m = (node.dataset.motif | 0) % WALL_MOTIF_STORY.length, story = WALL_MOTIF_STORY[m];
+  const no = node.dataset.no | 0, idx = wallMemOf(no), r = WALL_MEMORY[idx];
+  WALL_SEEN.add(idx);
   openModal(body => {
-    head(body, no.toLocaleString('ko-KR') + '번째 시간 여행', story.name + ' 벽돌');
-    const pic = el('div', 'wlAutoPic', wallBrickHTML({ color: node.dataset.color | 0, motif: m }, true));
-    body.appendChild(pic);
-    const p = el('p', 'wlAutoTxt'); p.textContent = story.text; body.appendChild(p);
-    body.appendChild(el('p', 'wlNote', '친구들이 쓴 글은 저장하지 않아요. 벽돌마다 무늬 이야기를 볼 수 있어요.'));
-    const button = el('button', 'pbtn', '닫기'); button.onclick = closeModal; body.appendChild(button);
+    head(body, no.toLocaleString('ko-KR') + '번째 시간 여행 · 기억의 벽돌', r.who);
+    const meta = el('div', 'wlMemMeta'); meta.appendChild(el('span', 'wlMemKind', r.kind));
+    const sub = el('span', 'wlMemSub'); sub.textContent = r.sub; meta.appendChild(sub);
+    const tag = el('span', 'wlMemTag'); tag.textContent = r.tag; meta.appendChild(tag);
+    body.appendChild(meta);
+    body.appendChild(el('div', 'wlAutoPic', wallBrickHTML({ color: node.dataset.color | 0, motif: (node.dataset.motif | 0) }, true)));
+    const p = el('p', 'wlAutoTxt'); p.textContent = r.text; body.appendChild(p);
+    const done = WALL_SEEN.size >= WALL_MEMORY.length;
+    const prog = el('div', 'wlMemProg', done ? `기억한 기록 ${WALL_MEMORY.length} / ${WALL_MEMORY.length} · 모두 기억함` : `기억한 기록 ${WALL_SEEN.size} / ${WALL_MEMORY.length}`);
+    body.appendChild(prog);
+    const row = el('div', 'wlMemBtns');
+    if (!done) {
+      const next = el('button', 'pbtn alt', '다음 기억'); next.type = 'button';
+      next.onclick = () => {
+        const bricks = [...document.querySelectorAll('#wlWall .wb[data-no]')];
+        const target = bricks.find(b => !WALL_SEEN.has(wallMemOf(b.dataset.no | 0)));
+        if (target) { target.scrollIntoView({ block: 'center', behavior: 'smooth' }); wallShowAuto(target); }
+      };
+      row.appendChild(next);
+    }
+    const close = el('button', 'pbtn', '닫기'); close.type = 'button'; close.onclick = closeModal; row.appendChild(close);
+    body.appendChild(row);
   });
 }
 function wallShow(node) {
