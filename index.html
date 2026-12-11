@@ -602,14 +602,18 @@ body.museum #timer{display:none}
 .wlHome{border:1px solid rgba(236,226,204,.4);background:transparent;color:#f3ead6;border-radius:6px;padding:7px 12px;font-size:13.5px;white-space:nowrap}
 #wlDone{position:absolute;top:14px;left:16px;right:16px;padding:12px;background:rgba(20,25,33,.9);color:#f3ead6;border:1px solid #d1aa5e;border-radius:8px;z-index:1;line-height:1.6}
 .wlBody{flex:1;min-height:0;display:flex}
-.wlWallWrap{position:relative;flex:1;min-width:0;overflow-y:auto;overflow-x:hidden;display:flex;flex-direction:column;justify-content:flex-end;padding:20px 24px 0}
-.wlWall{display:flex;flex-direction:column;gap:4px;width:100%;margin:0}
+.wlWallWrap{position:relative;flex:1;min-width:0;overflow-y:auto;overflow-x:hidden;display:flex;flex-direction:column;justify-content:flex-start;padding:20px 24px 0}
+.wlWall{display:flex;flex-direction:column;gap:4px;width:100%;margin:auto 0 0}
 .wr{display:flex;gap:4px}
 .wr.odd{padding-left:calc((100% - 32px) / 18)}
 .wr:not(.odd){padding-right:calc((100% - 32px) / 18)}
 .wb{position:relative;flex:1;min-width:0;height:52px;border-radius:3px;display:flex;align-items:center;justify-content:center;gap:5px;padding:0 6px;
   box-shadow:inset 0 -4px 0 rgba(0,0,0,.22),inset 0 2px 0 rgba(255,220,190,.18),0 2px 3px rgba(0,0,0,.25);cursor:default;overflow:hidden}
-.wb[data-msg]{cursor:pointer}
+.wb[data-msg],.wb[data-no]{cursor:pointer;transition:transform .15s,filter .15s}
+.wb[data-msg]:hover,.wb[data-no]:hover{transform:translateY(-2px);filter:brightness(1.08)}
+.wb[data-msg]:active,.wb[data-no]:active{transform:translateY(0);filter:brightness(.95)}
+.wlAutoPic{display:flex;justify-content:center;margin:8px 0 4px}.wlAutoPic .wb.big{width:180px;min-height:82px;cursor:default}.wlAutoPic .wb.big .wm{width:34px;height:34px}
+.wlAutoTxt{font-size:16px;line-height:1.65;margin:10px 0 2px;word-break:keep-all}
 .wb::after{content:"";position:absolute;inset:0;background:radial-gradient(circle at 20% 30%,rgba(255,255,255,.08),transparent 40%),repeating-linear-gradient(90deg,rgba(0,0,0,.04) 0 2px,transparent 2px 7px);pointer-events:none}
 .wb.spacer{visibility:hidden;pointer-events:none;box-shadow:none}
 .wb .wm{flex:none;width:22px;height:22px}.wb .wm svg{width:100%;height:100%;display:block}
@@ -7823,7 +7827,7 @@ function wallLocal() { try { const q = JSON.parse(PRIVACY_MEMORY.getItem(wallLoc
   let lp = 0;
   $('wlWall').addEventListener('pointerdown', e => { const b = e.target.closest('.wb'); if (!b || !WALL.room || !WALL.online) return; lp = setTimeout(() => wallHide(+b.dataset.id), 900); });
   ['pointerup', 'pointerleave', 'pointercancel'].forEach(t => $('wlWall').addEventListener(t, () => clearTimeout(lp)));
-  $('wlWall').addEventListener('click', e => { const b = e.target.closest('.wb'); if (b && b.dataset.msg) wallShow(b); });
+  $('wlWall').addEventListener('click', e => { const b = e.target.closest('.wb'); if (!b) return; if (b.dataset.msg) wallShow(b); else if (b.dataset.no) wallShowAuto(b); });
   // 홈 · 엔딩 · 관람 확인증에서 들어가기
   const h = el('button', 'pbtn alt dk', '미래의 담벼락'); h.id = 'btnWall'; h.onclick = e => { e.stopPropagation(); openWall(); };
   ($('btnMuseum') || $('btnPlay')).after(h);
@@ -7855,7 +7859,7 @@ function wallPrev() {
 function wallBrickHTML(b, big) {
   b = Object.assign({}, b, { color: (b.color | 0) % WALL_COLORS.length, motif: b.motif | 0, id: b.id != null ? esc(b.id) : '' }); // 서버에서 온 값도 숫자·글자로만
   const light = WALL_COLORS[b.color] === '#d8cbb4';
-  return `<div class="wb${light ? ' lt' : ''}${big ? ' big' : ''}" style="background-color:${WALL_COLORS[b.color] || WALL_COLORS[0]}" ${b.id ? `data-id="${b.id}"` : ''} ${b.msg ? `data-msg="${esc(b.msg)}" data-name="${esc(b.name || '')}"` : ''}>${b.motif ? `<span class="wm">${wallMotifSVG(b.motif, light)}</span>` : ''}${b.name ? `<span class="wn">${esc(b.name)}</span>` : ''}${big ? `<span class="wt">${esc(b.msg || '')}</span>` : ''}<span class="wseal">2045</span></div>`;
+  return `<div class="wb${light ? ' lt' : ''}${big ? ' big' : ''}" style="background-color:${WALL_COLORS[b.color] || WALL_COLORS[0]}" ${b.id ? `data-id="${b.id}"` : ''} ${b.msg ? `data-msg="${esc(b.msg)}" data-name="${esc(b.name || '')}"` : ''} ${b.no ? `data-no="${b.no | 0}" data-motif="${b.motif}" data-color="${b.color}"` : ''}>${b.motif ? `<span class="wm">${wallMotifSVG(b.motif, light)}</span>` : ''}${b.name ? `<span class="wn">${esc(b.name)}</span>` : ''}${big ? `<span class="wt">${esc(b.msg || '')}</span>` : ''}<span class="wseal">2045</span></div>`;
 }
 function wallTab(r) {
   [...document.querySelectorAll('.wlTabs button')].forEach(b => b.classList.toggle('on', b.dataset.r === r));
@@ -7903,7 +7907,7 @@ function wallRender(scroll) {
   const motifCycle = [1, 2, 0, 3, 4, 0, 5, 2, 1, 0, 4, 3, 5, 0];
   const automatic=Array.from({length:Math.min(CNT.total||0,360)},(_,i)=>{
     const n=Math.max(0,(CNT.total||0)-360)+i;
-    return {color:((n*17+3)%11)%4,motif:motifCycle[(n*5+3)%motifCycle.length]};
+    return {color:((n*17+3)%11)%4,motif:motifCycle[(n*5+3)%motifCycle.length],no:n+1};
   });
   const list = [...automatic,...WALL.bricks];
   const wrapWidth = Math.max(320, $('wlWrap').clientWidth - (innerWidth <= 820 ? 24 : 48));
@@ -7924,6 +7928,25 @@ function wallRender(scroll) {
 const OPEN2045 = new Date(2045, 7, 15).getTime();
 const wallNow = () => Date.now() + (WALL.skew || 0); // 서버 시각이 있으면 서버 기준
 function wallLeft() { return '이번 게임에서만 보기'; }
+const WALL_MOTIF_STORY = [
+  { name: '붉은 벽돌', text: '1관은 1900년에 완공된 목포 일본영사관 건물이에요. 목포에서 가장 오래된 근대 건축물로, 붉은 벽돌과 흰 벽돌을 번갈아 쌓아 지었어요.' },
+  { name: '태극', text: '만세운동을 준비하던 사람들은 흰 천에 몰래 태극기를 그렸어요. 붙잡히면 큰 벌을 받을 수 있었지만 그 태극기를 들고 거리로 나왔어요.' },
+  { name: '무궁화', text: '무궁화는 우리나라를 상징하는 꽃이에요. 되찾은 나라를 오래 기억하자는 마음을 담은 무늬예요.' },
+  { name: '댕기', text: '정명여학교 학생들은 1919년 4월 8일 목포 만세운동에 함께했어요. 댕기 무늬는 그날 거리로 나온 여학생들을 기억하는 무늬예요.' },
+  { name: '4·8', text: '1919년 4월 8일, 정명여학교·영흥학교 학생들과 목포 사람들이 거리로 나와 "대한독립 만세"를 외쳤어요. 3·1 운동의 물결이 목포까지 이어진 날이에요.' },
+  { name: '별', text: '2045년 8월 15일은 광복 100주년이에요. 그날의 나에게 전할 마음을 상상해 보는 별이에요.' }
+];
+function wallShowAuto(node) {
+  const no = node.dataset.no | 0, m = (node.dataset.motif | 0) % WALL_MOTIF_STORY.length, story = WALL_MOTIF_STORY[m];
+  openModal(body => {
+    head(body, no.toLocaleString('ko-KR') + '번째 시간 여행', story.name + ' 벽돌');
+    const pic = el('div', 'wlAutoPic', wallBrickHTML({ color: node.dataset.color | 0, motif: m }, true));
+    body.appendChild(pic);
+    const p = el('p', 'wlAutoTxt'); p.textContent = story.text; body.appendChild(p);
+    body.appendChild(el('p', 'wlNote', '친구들이 쓴 글은 저장하지 않아요. 벽돌마다 무늬 이야기를 볼 수 있어요.'));
+    const button = el('button', 'pbtn', '닫기'); button.onclick = closeModal; body.appendChild(button);
+  });
+}
 function wallShow(node) {
   const brick = WALL.bricks.find(item => String(item.id) === node.dataset.id); if (!brick) return;
   openModal(body => {
