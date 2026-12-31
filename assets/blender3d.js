@@ -77,15 +77,18 @@ const B3D = (() => {
   B.look = { old: { cmax: 1.7, floor: 'b3_floor_old', wall: 'b3_wall_old', pane: 'b3_pane_old', haze: .34, curtain: 0x8b322d }, now: { cmax: 1.7, floor: 'b3_floor_now', wall: 'b3_wall_now', pane: 'b3_pane_now', haze: .8, curtain: 0xffffff } };
   // 묶음에 쓰인 그림이 모두 들어올 때까지 기다려요(바닥이 까맣게 보이는 일 없게)
   B.maps = objs => { const s = new Set(); objs.forEach(o => (Array.isArray(o.material) ? o.material : [o.material]).forEach(m => ['map', 'lightMap', 'bumpMap'].forEach(k => m && m[k] && m[k].ready && s.add(m[k])))); return Promise.all([...s].map(x => x.ready)); };
+  const HAZE = {}, haze = n => HAZE[n] || (HAZE[n] = (() => { const [cl, wl, lo, fl] = n === 'old' ? ['#d6cab2', '#c3b598', '#3b281c', '#5b3e29'] : ['#efe6d8', '#e2d6c4', '#d8cab6', '#b98d5b'];   // 거울에 비칠 방을 찍기 전: 천장 · 벽 · 벽널 · 바닥 빛깔
+    const face = st => { const c = document.createElement('canvas'); c.width = c.height = 32; const g = c.getContext('2d'), gr = g.createLinearGradient(0, 0, 0, 32); st.forEach(([a, k]) => gr.addColorStop(a, k)); g.fillStyle = gr; g.fillRect(0, 0, 32, 32); return c; }, s = face([[0, cl], [.24, cl], [.34, wl], [.52, wl], [.57, lo], [.62, lo], [.68, fl], [1, fl]]);
+    const x = new THREE.CubeTexture([s, s, face([[0, cl]]), face([[0, fl]]), s, s]); x.needsUpdate = true; return x; })());
   async function addSet(name, url, lit) {
     const lm = lit ? light(lit) : null, P = await parse(await unpack(url)), g = new THREE.Group(), S = { g, all: [], extra: P.extra }; g.name = 'b3d-' + name; if (B.look[name]) B.look[name].cmax = P.cmax;
     P.meshes.forEach(m => {
       let mt; const o = new THREE.Mesh(m.geo);
       if (m.cls === 'tex') {                                  // 글씨·그림 판: 원래 판의 그림을 그대로 쓰고 구운 빛만 곱해요
         const src = B.src && B.src(m.tag); if (!src) return; const sm = src.material;
-        mt = basic({ map: sm.map, vertexColors: true, transparent: sm.transparent, alphaTest: sm.alphaTest, side: sm.side, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 }); mt.userData = { k: P.cmax, cls: 'tex', set: name, col: sm.color }; B.mats[name + ':tex:' + m.tag] = mt;
+        mt = basic({ map: sm.map, vertexColors: true, transparent: sm.transparent, alphaTest: sm.alphaTest, side: sm.side, polygonOffset: true, polygonOffsetFactor: 0, polygonOffsetUnits: -3 }); mt.userData = { k: P.cmax, cls: 'tex', set: name, col: sm.color }; B.mats[name + ':tex:' + m.tag] = mt;
         o.onBeforeRender = () => { const t = src.material.map; if (t && t.paint) t.paint(); if (mt.map !== t) { mt.map = t; mt.needsUpdate = true; } };
-      } else if (m.cls === 'mirror') { mt = material(name, m, lm).clone(); mt.userData = { k: 1, cls: 'mirror', set: name, tint: new THREE.Color(0x9fb0b6) }; B.mats[name + ':mirror:' + m.room] = mt; B.mirrors.push({ o, mt, set: name, room: m.room, seen: {} }); }
+      } else if (m.cls === 'mirror') { mt = material(name, m, lm).clone(); mt.userData = { k: 1, cls: 'mirror', set: name, tint: new THREE.Color(0xd7dfdc) }; mt.envMap = haze(name); mt.combine = THREE.MultiplyOperation; mt.reflectivity = 1; B.mats[name + ':mirror:' + m.room] = mt; B.mirrors.push({ o, mt, set: name, room: m.room, seen: {} }); }
       else mt = material(name, m, lm);
       o.material = mt; o.userData.batch = true; o.userData.room = m.room; o.userData.tag = m.tag; o.userData.cls = m.cls; o.raycast = () => {}; o.matrixAutoUpdate = false; S.all.push(o);
       if (m.tag === 'bdoor') { const pv = doors.back.pivot; pv.updateMatrixWorld(true); o.matrix.copy(pv.matrixWorld).invert(); if (Math.abs(pv.rotation.y) > 1e-3) o.matrix.makeTranslation(-pv.position.x, -pv.position.y, -pv.position.z); pv.add(o); } else g.add(o);
@@ -149,6 +152,10 @@ const INVIS = new THREE.MeshBasicMaterial({ visible: false });
     B3D.partWalls = [];                                             // 전시 가벽은 시야 가림 판정에 쓰이므로 층은 두고 재질만 비워요
     B3D_NOW.cover.forEach(k => (km.get(k) || []).forEach(o => WALLS.includes(o) ? B3D.partWalls.push(o) : B3D.hide(o, NOW)));
     B3D.src = tag => { const a = km.get(B3D_NOW.keys[+tag.slice(1)]); return a && a[0]; };
+    const mv = B3D_NOW.move || {}, dv = new THREE.Vector3(); for (const k in mv) (km.get(k) || []).forEach(o => { const d = mv[k]; o.getWorldPosition(dv); dv.x += d[0]; dv.y += d[1]; dv.z += d[2]; o.parent.worldToLocal(dv); o.position.copy(dv); if (d.length > 3) o.scale.set(d[3], d[4], d[5]); });
+    (B3D_NOW.drop || []).forEach(k => (km.get(k) || []).forEach(o => { o.visible = false; }));
+    // 가벽을 옮긴 만큼 충돌 자리도
+    colliders.forEach(c => { if (near(c.z1, -1.07, .01) && near(c.z2, -.93, .01) && c.x2 < -2.9) { c.z1 -= .25; c.z2 -= .25; } else if (near(c.x1, -6.65, .01) && near(c.x2, -6.51, .01) && near(c.z2, -1, .01)) c.z2 = -1.2; }); scene.updateMatrixWorld(true);
   }
 }
 
@@ -181,18 +188,23 @@ B3D.update = (() => {
       const m = o.material, n = new THREE.MeshBasicMaterial({ map: m.map, transparent: m.transparent, alphaTest: m.alphaTest, side: m.side, opacity: m.opacity, fog: false, toneMapped: false, polygonOffset: m.polygonOffset, polygonOffsetFactor: m.polygonOffsetFactor, polygonOffsetUnits: m.polygonOffsetUnits }); n.userData = { k: 1, cls: 'paper', tint: new THREE.Color(c[0], c[1], c[2]).multiply(m.color) };
       B3D.mats['paper:' + i] = n; o.userData.batch = true; B3D.papers.push({ o, a: m, b: n }); });
   };
+  const _fr = new THREE.Frustum(), _iv = new THREE.Matrix4(), _pm = new THREE.Matrix4(), _one = new THREE.Vector3(1, 1, 1), HOLE = new THREE.Box3(new THREE.Vector3(1.5, 2.7, -6), new THREE.Vector3(3.05, 4.4, -1)); let _pk = '', _pf = -1;
+  B3D.peek = () => { const f = renderer.info.render.frame; if (f === _pf) return _pk; _pf = f; const c = camera.position, up = c.y > 4.1, hall = Math.abs(c.x) < 3.2, dy = 2 * (camera.quaternion.w * camera.quaternion.x - camera.quaternion.y * camera.quaternion.z); _pk = '';   // dy > 0 이면 올려다보는 중
+    if (Math.abs(c.x) > (up ? 10.1 : 7.6) || c.z > 7.6 || (hall ? c.z > -1 || (up ? dy > .2 || c.x < -2 : dy < -.1) : c.z < -1.1)) return _pk;
+    _fr.setFromProjectionMatrix(_pm.multiplyMatrices(camera.projectionMatrix, _iv.compose(c, camera.quaternion, _one).invert())); if (_fr.intersectsBox(HOLE)) _pk = (up ? '1' : '2') + (hall ? 'E' : 'H'); return _pk; };
   // 거울: 방에 처음 들어갈 때 그 자리에서 보이는 방 안을 한 번 찍어 비춰요
   const _c = new THREE.Vector3(); let snap = null;
   function mirrors(inside, up) {
-    if (snap) { const { m, i, era } = snap; if (era !== curEra) { m.seen = {}; snap = null; return; } m.o.visible = false;
+    const st = curEra + (lastK === 'n' ? 'n' : '');
+    if (snap) { const { m, i } = snap; if (snap.st !== st) { m.seen = {}; snap = null; return; } m.o.visible = false;
       try { const was = renderer.getRenderTarget(); m.rt.texture.generateMipmaps = i === 5; renderer.setRenderTarget(m.rt, i); renderer.render(scene, m.cam.children[i]); renderer.setRenderTarget(was); } catch (e) {} m.o.visible = true;
-      if (++snap.i > 5) { m.mt.envMap = m.rt.texture; m.mt.combine = THREE.MultiplyOperation; m.mt.reflectivity = 1; m.mt.userData.tint.setHex(0xd7dfdc); m.mt.needsUpdate = true; lastK = ''; snap = null; } return; }
+      if (++snap.i > 5) { m.mt.envMap = m.rt.texture; m.mt.combine = THREE.MultiplyOperation; m.mt.reflectivity = 1; m.mt.userData.tint.setHex(0xd7dfdc); if (st !== curEra) { const c = m.mt.userData.tint; c.r /= .58; c.g /= .60; c.b /= .74; } m.mt.needsUpdate = true; lastK = ''; snap = null; } return; }
     if (!inside || state.modal) return; const px = camera.position.x, pz = camera.position.z;
     for (const m of B3D.mirrors) {
-      const H = m.room[1] === 'H'; if (m.set !== cur[curEra] || (m.room[0] === '2') !== up || (H ? Math.abs(px) > 2.9 || pz > 3.4 || pz < -5 : m.room[1] === 'W' ? px > -2.6 : px < 2.6) || m.seen[curEra]) continue;
-      m.seen = { [curEra]: 1 }; const g = m.o.geometry; if (!g.boundingBox) g.computeBoundingBox(); g.boundingBox.getCenter(_c); if (H) _c.z += .14; else _c.x += m.room[1] === 'W' ? (_c.x < -6 ? .12 : -.12) : (_c.x > 6 ? -.12 : .12);
+      const H = m.room[1] === 'H'; if (m.set !== cur[curEra] || (m.room[0] === '2') !== up || (H ? Math.abs(px) > 2.9 || pz > 7 || pz < -5 : m.room[1] === 'W' ? px > -2.6 : px < 2.6) || m.seen[st]) continue;
+      m.seen = { [st]: 1 }; const g = m.o.geometry; if (!g.boundingBox) g.computeBoundingBox(); g.boundingBox.getCenter(_c); if (H) _c.z += .14; else _c.x += m.room[1] === 'W' ? (_c.x < -6 ? .12 : -.12) : (_c.x > 6 ? -.12 : .12);
       if (!m.rt) { m.rt = new THREE.WebGLCubeRenderTarget(H ? 512 : 256, { generateMipmaps: true, minFilter: THREE.LinearMipmapLinearFilter }); m.cam = new THREE.CubeCamera(.1, 60, m.rt); scene.add(m.cam); }
-      m.cam.position.copy(_c); m.cam.updateMatrixWorld(true); if (lastK === 'n' || lastK === 'c') { m.seen = {}; return; } snap = { m, i: 0, era: curEra }; return;
+      m.cam.position.copy(_c); m.cam.updateMatrixWorld(true); if (lastK === 'c') { m.seen = {}; return; } snap = { m, i: 0, st }; return;
     }
   }
   return () => {
@@ -201,14 +213,14 @@ B3D.update = (() => {
     const c = camera.position, night = typeof NIGHT !== 'undefined' && NIGHT.on, inside = Math.abs(c.x) < 10.1 && c.z > -6.1 && c.z < 7.6 && c.y > -0.5 && c.y < 8.1 && !state.dark, up = c.y > 4.1, hall = Math.abs(c.x) < 3.2;
     // 밖: 창은 안이 비치지 않으니 문이 열려 있을 때만 홀과, 비스듬히 보이는 쪽 방을 그려요
     const f = c.z > 0, dz = f ? c.z - 7.5 : -6 - c.z, sl = f ? .235 : .286, open = !B3D.extOn || (f ? doors.front.cur : doors.back.cur) > .02, side = !B3D.extOn ? 'WHE' : 'H' + (1 + c.x > sl * dz ? 'W' : '') + (1 - c.x > sl * dz ? 'E' : '');
-    const key = curEra + inside + up + hall + (c.z > 6) + state.dark + (inside ? '' : open + side);
+    const pk = inside ? B3D.peek() : '', key = curEra + inside + up + hall + (c.z > 6) + state.dark + (inside ? pk : open + side);
     if (key !== lastKey) {
       lastKey = key;
       for (const n of ['old', 'now']) { const s = B3D.sets[n]; if (!s) continue; const on = n === cur[curEra] && !state.dark && !!active(); s.g.visible = on;
         s.all.forEach(o => { const r = o.userData.room, t = o.userData.tag; let v = on; if (!on) { o.visible = false; return; }
-          if (inside) { const lv = r === 'S' ? 0 : +r[0]; v = lv === 0 || lv === (up ? 2 : 1) || (hall && r[1] === 'H'); } else v = open && (r === 'S' || r[1] === 'H' || side.includes(r[1]) && (r[0] === '1' || !B3D.extOn));
+          if (inside) { const lv = r === 'S' ? 0 : +r[0]; v = lv === 0 || lv === (up ? 2 : 1) || (hall && r[1] === 'H') || pk !== '' && r.startsWith(pk); } else v = open && (r === 'S' || r[1] === 'H' || side.includes(r[1]) && (r[0] === '1' || !B3D.extOn));
           if (!inside && r[2] === 'o') v = false;                                    // 창의 바깥 부분은 안에서만 보여요(밖에는 새 바깥 창이 있어요)
-          if (curEra === 'y1944' && (t === 'lamp' || t === 'rug')) v = false; o.visible = v || t === 'bdoor'; }); }
+          if (curEra === 'y1944' ? t === 'lamp' || t === 'rug' : t === '#war') v = false; o.visible = v || t === 'bdoor'; }); }
     }
     // 밤 · 촛불 장면의 어둡기
     const candle = typeof FX !== 'undefined' && FX.candle && !state.solved[3] && curEra === 'y1919' && inside && !up; const kk = night ? 'n' : candle ? 'c' : 'd';
@@ -353,9 +365,9 @@ B3D.job.people = Promise.all([B3D.addLit('people', 'people.rbm'), NET.LITE ? 0 :
     const LP = Y.byTag.lamp || []; LP.forEach(o => Y.g.remove(o)); Y.all = Y.all.filter(o => !LP.includes(o)); lamps.forEach(g => g.updateWorldMatrix(true, false)); LP.forEach(o => { const m = new THREE.Mesh(fuseGeo(lamps.map(g => ({ geometry: o.geometry, material: { color: new THREE.Color(1, 1, 1) }, matrixWorld: g.matrixWorld, updateWorldMatrix() {} }))), o.material); m.castShadow = o.material !== B3D.litMat('lampglass'); m.receiveShadow = true; m.userData.batch = true; m.raycast = () => {}; scene.add(m); });
     const rl = B3D.litMat('rockL'); rocks.forEach((o, i) => { const r = o.geometry.parameters.radius, g = B[i % 4].geometry.clone(), a = g.attributes.position; for (let v = 0; v < a.array.length; v++) a.array[v] *= r; a.needsUpdate = true; g.computeBoundingSphere(); g.parameters = o.geometry.parameters; o.geometry = g; o.material = rl; });
     { const by = new Map(); rocks.forEach(o => { const k = ERA_REG.map((r, i) => r.objs.includes(o) ? i : -1).filter(i => i >= 0).join(); (by.get(k) || by.set(k, []).get(k)).push(o); }); by.forEach((L, k) => { const m = new THREE.Mesh(fuseGeo(L), rl); m.userData.batch = true; m.raycast = () => {}; m.receiveShadow = true; m.layers.mask = L[0].layers.mask & (1 | 1 << 30) ? 1 : L[0].layers.mask; if (k) k.split(',').forEach(i => ERA_REG[+i].objs.push(m)); scene.add(m); L.forEach(o => B3D.hide(o, ALL, 'yard')); }); B3D.applyCover(); }
-    (Y.byTag.hill || []).forEach(o => { o.receiveShadow = true; }); (Y.byTag.shrine || []).forEach(o => { o.position.set(6.5, 0, -13); o.updateMatrix(); o.castShadow = o.receiveShadow = true; }); ['wL_old', 'wL_now', 'wR_old', 'wR_now', 'wC', 'wF'].forEach(t => (Y.byTag[t] || []).forEach(o => { o.receiveShadow = true; }));
+    (Y.byTag.hill || []).forEach(o => { o.receiveShadow = true; }); (Y.byTag.shrine || []).forEach(o => { o.position.set(6.5, 0, -13); o.updateMatrix(); o.castShadow = o.receiveShadow = true; }); ['wL_old', 'wL_now', 'wR_old', 'wR_now', 'wC', 'w19'].forEach(t => (Y.byTag[t] || []).forEach(o => { o.receiveShadow = true; }));
     POST.push(() => { const now = curEra === 'present', deep = camera.position.z < TZ - 1.5 && camera.position.y < 4, key = curEra + deep + state.dark + NIGHT.on; if (key === k) return; k = key; Y.g.visible = !deep && !state.dark; B3D.litMat('lampglass').color.setHex(NIGHT.on ? 0x4b4c52 : now ? 0xfff0d4 : 0xd3cdbd);
-      Y.all.forEach(o => { const t = o.userData.tag; o.visible = t === 'shrine' ? curEra === 'y1944' : t === 'wF' ? curEra === 'y1919' : /_old$/.test(t) ? !now : /_now$/.test(t) ? now : true; }); });
+      Y.all.forEach(o => { const t = o.userData.tag; o.visible = t === 'shrine' ? curEra === 'y1944' : t === 'w19' ? curEra === 'y1919' : t === 'wC' ? curEra !== 'y1919' : /_old$/.test(t) ? curEra === 'y1944' : /_now$/.test(t) ? now : true; }); });
   }).catch(e => { console.warn('뒤뜰 새 모형을 불러오지 못했어요', e && e.message); B3D.dropSet('yard'); });
 }
 
@@ -447,11 +459,11 @@ body.mvOn #hud,body.mvOn #crosshair,body.mvOn #interact,body.mvOn #near,body.mvO
   // 땅에 드리운 그늘(건물 · 나무 · 가로등): 건물 자리만 비운 얇은 판을 잔디 위에 곱해요
   const shade = (() => { const P = (a, c) => new THREE.Vector2(a, -c), sh = new THREE.Shape([P(-20, 23), P(22, 23), P(22, -13), P(-20, -13)]); sh.holes.push(new THREE.Path([P(-10.1, 6.1), P(-3.1, 6.1), P(-3.1, 7.6), P(3.1, 7.6), P(3.1, 6.1), P(10.1, 6.1), P(10.1, -6.1), P(-10.1, -6.1)]));
     const g = new THREE.ShapeGeometry(sh), p = g.attributes.position, u = g.attributes.uv; for (let i = 0; i < p.count; i++) u.setXY(i, (p.getX(i) + 20) / 42, (23 + p.getY(i)) / 36);
-    const m = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ transparent: true, blending: THREE.MultiplyBlending, depthWrite: false, fog: false, toneMapped: false, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 })); m.rotation.x = -Math.PI / 2; m.position.y = .042; m.renderOrder = -5; m.raycast = () => {}; m.userData.batch = true; m.visible = false; scene.add(m); return m; })(), grounds = {};
+    const m = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ transparent: true, blending: THREE.MultiplyBlending, depthWrite: false, fog: false, toneMapped: false, polygonOffset: true, polygonOffsetFactor: 0, polygonOffsetUnits: -3 })); m.rotation.x = -Math.PI / 2; m.position.y = .042; m.renderOrder = -5; m.raycast = () => {}; m.userData.batch = true; m.visible = false; scene.add(m); return m; })(), grounds = {};
   async function start() {
     // 지금 시대의 빛부터 받아 열고, 옛 시대 · 밤의 빛은 들어오는 대로 더해요
     const L = (k, n, box) => { const t = B3D.light(n); if (/ground/.test(n)) { t.generateMipmaps = true; t.minFilter = THREE.LinearMipmapLinearFilter; t.anisotropy = 4; } return t.ready.then(() => { box[k] = t; last = ''; }); };
-    const now = Promise.all([L('now', 'ext_light_now', lights), L('now', 'ext_ground_now', grounds)]); B3D.job.extOld = Promise.all([L('old', 'ext_light_old', lights), L('old', 'ext_ground_old', grounds), L('night', 'ext_light_night', lights)]);
+    const now = Promise.all([L('now', 'ext_light_now', lights), L('now', 'ext_ground_now', grounds)]); B3D.job.extOld = Promise.all([L('old', 'ext_light_old', lights), L('old', 'ext_ground_old', grounds), L('war', 'ext_ground_war', grounds), L('night', 'ext_light_night', lights)]);
     const P = await B3D.parse(await B3D.unpack('ext.rbm')); await now; const g = new THREE.Group(); g.name = 'b3d-ext'; const all = [];
     P.meshes.forEach(m => { const mt = mats[m.cls] || (mats[m.cls] = mk(m.cls)), o = new THREE.Mesh(m.geo, mt); mt.userData = { k: m.cls === 'L_brick' ? 1 : P.cmax, cls: m.cls }; Object.assign(o.userData, { batch: true, room: m.room, cls: m.cls, c1: m.geo.attributes.color }); o.raycast = () => {}; o.matrixAutoUpdate = false; all.push(o); g.add(o); });
     glassUp(all, g); await B3D.maps(all); S = { g, all, k: P.cmax }; g.matrixAutoUpdate = false; scene.add(g); WARM.add(all); B3D.extOn = true; LAYV.v++; old.forEach(o => { if (o.layers.mask & 1) o.layers.mask = (o.layers.mask & ~1) | HID; }); B3D.refresh();
@@ -461,12 +473,12 @@ body.mvOn #hud,body.mvOn #crosshair,body.mvOn #interact,body.mvOn #near,body.mvO
   POST.push(() => {
     if (!S) return; const c = camera.position, night = NIGHT.on, inside = Math.abs(c.x) < 10.1 && c.z > -6.1 && c.z < (Math.abs(c.x) < 3.1 ? 7.6 : 6.1) && c.y < 8.1, k = curEra + night + inside + state.dark + sun.castShadow; if (k === last) return; const lk0 = S.lk; last = k;
     const lk = night ? 'night' : LOOKS[curEra]; S.g.visible = !state.dark; S.all.forEach(o => { o.visible = !(inside && o.userData.room === 'X'); });
-    LAYV.v++; scopeWin.forEach(o => { if (inside) { if (o.layers.mask & HID) o.layers.mask = (o.layers.mask & ~HID) | 1; } else if (o.layers.mask & 1) o.layers.mask = (o.layers.mask & ~1) | HID; });
+    LAYV.v++; scopeWin.forEach(o => { const p = B3D.cover.get(o); if (p && p[curEra] && B3D.sets[p[curEra]]) return; if (inside) { if (o.layers.mask & HID) o.layers.mask = (o.layers.mask & ~HID) | 1; } else if (o.layers.mask & 1) o.layers.mask = (o.layers.mask & ~1) | HID; });
     if (lk !== lk0) { S.lk = lk; S.all.forEach(o => { const a = lk === 'now' ? o.userData.c1 : lk === 'old' ? o.geometry.userData.c2 : o.geometry.userData.c3 || o.geometry.userData.c2; if (a) o.geometry.setAttribute('color', a); }); }
     if (mats.L_brick) mats.L_brick.lightMap = lights[lk] || lights.old || lights.now;
     const f = curEra === 'y1944' && !night ? [.90, .90, .89] : [1, 1, 1]; for (const n in mats) { const m = mats[n], q = m.userData.k; m.color.setRGB(f[0] * q, f[1] * q, f[2] * q); if (lk === 'now' && (n === 'L_brick' || n === 'brickv')) m.color.multiply(SUNNY); }
     if (mats.glassx) { const t = B3D.tex(night ? 'b3_glass_night' : curEra === 'y1944' ? 'b3_glass_war' : 'b3_glass_out', false); if (!t.image) t.ready.then(() => { last = ''; }); else if (mats.glassx.map !== t) mats.glassx.map = t; }
-    const gm = grounds[LOOKS[curEra]] || grounds.now; shade.visible = !state.dark && !night && !sun.castShadow && !!gm; if (shade.visible && shade.material.map !== gm) { shade.material.map = gm; shade.material.needsUpdate = true; }
+    const gm = curEra === 'y1944' && grounds.war || grounds[LOOKS[curEra]] || grounds.now; shade.visible = !state.dark && !night && !sun.castShadow && !!gm; if (shade.visible && shade.material.map !== gm) { shade.material.map = gm; shade.material.needsUpdate = true; }
   });
   B3D.job.ext = start().catch(e => { console.warn('바깥 새 모형을 불러오지 못해 원래 모습으로 진행해요:', e && e.message); B3D.dropSet('ext'); old.forEach(o => { delete o.userData.batch; }); });
 }
@@ -474,16 +486,27 @@ body.mvOn #hud,body.mvOn #crosshair,body.mvOn #interact,body.mvOn #near,body.mvO
 /* ---------- 7. 뒷문 · 밤 등불 ---------- */
 // 뒷문: 빛을 구운 안쪽 면을 돌려 바깥 면으로도 쓰고, 시대마다 안팎 밝기를 따로 맞춰요. 지금 시대에도 같은 문이 달려 있어요
 B3D.job.door = B3D.job.old.then(() => {
-  const S = B3D.sets.old, L = S ? S.all.filter(o => o.userData.tag === 'bdoor') : [], pv = doors.back.pivot, HID = 1 << 30;
+  const S = B3D.sets.old, L = S ? S.all.filter(o => o.userData.tag === 'bdoor') : [], pv = doors.back.pivot;
+  pv.children.forEach(o => { if (o.isMesh) o.raycast = function () { if (doors.back.cur < .3) THREE.Mesh.prototype.raycast.apply(this, arguments); }; });   // 열린 뒤에는 옛 문짝이 누르기를 가로막지 않게
   if (!L.length) { pv.traverse(c => { if (B3D.cover.has(c)) B3D.uncover(c); }); return; }   // 새 문이 없으면 원래 문으로
-  S.all = S.all.filter(o => o.userData.tag !== 'bdoor'); const turn = new THREE.Matrix4().makeRotationY(Math.PI).setPosition(0, 0, -12), leaf = [];
-  L.forEach(o => { const g = o.geometry, z = g.attributes.position, ix = g.index.array, fr = [], ed = [];
-    for (let i = 0; i < ix.length; i += 3) { const c = (z.getZ(ix[i]) + z.getZ(ix[i + 1]) + z.getZ(ix[i + 2])) / 3; if (c > -5.955) fr.push(ix[i], ix[i + 1], ix[i + 2]); else if (c > -6.045) ed.push(ix[i], ix[i + 1], ix[i + 2]); }
-    const cut = a => { const n = new THREE.BufferGeometry(); for (const k in g.attributes) n.setAttribute(k, g.attributes[k]); n.setIndex(a); n.computeBoundingSphere(); return n; }, k = o.material.userData.k || 1;
-    o.geometry = cut(fr.concat(ed)); o.material = o.material.clone(); const u = new THREE.Mesh(cut(fr), o.material.clone()); u.matrixAutoUpdate = false; u.matrix.copy(o.matrix).multiply(turn); u.userData.batch = true; u.raycast = () => {}; pv.add(u); leaf.push([o, k, 0], [u, k, 1]); });
-  const TONE = { present: [[1.5, 1.95, 2.6], [1.2, 1.6, 2.2]], y1919: [[1, 1, 1], [1.7, 1.55, 1.4]], y1944: [[.86, .84, .8], [1.55, 1.45, 1.35]], night: [[.5, .5, .62], [2.3, 1.5, .8]] }; let last = '';
-  POST.push(() => { const key = curEra + NIGHT.on + state.dark + B3D.shellEras.length; if (key === last) return; last = key; const on = !state.dark && B3D.shellEras.includes(curEra), t = NIGHT.on ? TONE.night : TONE[curEra]; leaf.forEach(([m, k, s]) => { m.visible = on; m.material.color.setRGB(t[s][0] * k, t[s][1] * k, t[s][2] * k); }); });
-}).catch(() => 0);
+  S.all = S.all.filter(o => o.userData.tag !== 'bdoor'); const turn = new THREE.Matrix4().makeRotationY(Math.PI).setPosition(0, 0, -12), leaf = [], wing = [[], []], add = (o, s, base) => { o.matrixAutoUpdate = false; o.userData.batch = true; o.raycast = () => {}; scene.add(o); wing[s].push([o, base]); return o; };
+  L.forEach(o => { const g = o.geometry, P = g.attributes.position, C = g.attributes.color, ix = g.index.array, k = o.material.userData.k || 1, fr = [[], []], ed = [[], []], sum = [0, 0, 0, 0], seam = new Set(); pv.remove(o); o.parent && o.parent.remove(o);
+    for (let i = 0; i < ix.length; i += 3) { const v = [ix[i], ix[i + 1], ix[i + 2]], c = (P.getZ(v[0]) + P.getZ(v[1]) + P.getZ(v[2])) / 3, x = (P.getX(v[0]) + P.getX(v[1]) + P.getX(v[2])) / 3, s = x < 0 ? 0 : 1;
+      if (c > -5.955) { fr[s].push(...v); if (C) v.forEach(q => { sum[0] += C.getX(q); sum[1] += C.getY(q); sum[2] += C.getZ(q); sum[3]++; }); } else if (c > -6.045) { ed[s].push(...v); if (Math.abs(x) < .01 || Math.abs(x) > .995) v.forEach(q => seam.add(q)); } }
+    // 닫혀 있을 때 서로 맞대고 있어 빛을 못 받은 옆면은 앞면의 평균 빛으로
+    if (C && sum[3]) { const a = [0, 1, 2].map(j => sum[j] / sum[3] * .82); [...fr[0], ...fr[1]].forEach(q => seam.delete(q)); seam.forEach(q => C.setXYZ(q, a[0], a[1], a[2])); (C.data || C).needsUpdate = true; }
+    const cut = a => { const n = new THREE.BufferGeometry(); for (const q in g.attributes) n.setAttribute(q, g.attributes[q]); n.setIndex(a); n.computeBoundingSphere(); return n; }, inM = o.material.clone(), outM = o.material.clone();
+    [0, 1].forEach(s => { leaf.push([add(new THREE.Mesh(cut(fr[s].concat(ed[s])), inM), s, new THREE.Matrix4()), k, 0]); if (fr[1 - s].length) leaf.push([add(new THREE.Mesh(cut(fr[1 - s]), outM), s, turn), k, 1]); }); });
+  // 두 짝 사이로 바깥빛이 새지 않게 왼짝 옆면에 얇은 살
+  { const m = new THREE.MeshBasicMaterial({ color: 0x2c1a0e, toneMapped: false, fog: false }); add(new THREE.Mesh(new THREE.BoxGeometry(.02, 2.56, .02), m), 0, new THREE.Matrix4().makeTranslation(.001, 1.3, -6)); leaf.push([wing[0][wing[0].length - 1][0], .9, 0, m.color.clone()]); }
+  // 문 위 받침 아랫면: 바깥 틀과 안쪽 틀이 같은 높이로 겹쳐 번쩍이지 않게 얇게 덮기
+  { const m = new THREE.MeshBasicMaterial({ color: 0x33211a, toneMapped: false, fog: false }), o = new THREE.Mesh(new THREE.BoxGeometry(1.95, .004, .034), m); o.position.set(0, 2.5668, -6.0835); o.raycast = () => {}; o.userData.batch = true; scene.add(o); leaf.push([o, .9, 1, m.color.clone()]); }
+  const TONE = { present: [[1.5, 1.95, 2.6], [1.2, 1.6, 2.2]], y1919: [[1, 1, 1], [1.7, 1.55, 1.4]], y1944: [[.86, .84, .8], [1.55, 1.45, 1.35]], night: [[.5, .5, .62], [1.95, 1.36, .86]] }, T = new THREE.Matrix4(), R = new THREE.Matrix4(), B = new THREE.Matrix4(), LOWER = new THREE.Matrix4().makeScale(1, .998, 1); let last = '', was = -1;
+  POST.push(() => { const c = doors.back.cur;
+    if (Math.abs(c - was) > 1e-4) { was = c; wing.forEach((w, s) => { const hx = s ? .999 : -.999, hz = -5.93; T.makeTranslation(hx, 0, hz); R.makeRotationY(s ? c : -c); B.makeTranslation(-hx, 0, -hz); T.multiply(R).multiply(B).multiply(LOWER); w.forEach(([o, b]) => { o.matrix.copy(T).multiply(b); o.matrixWorldNeedsUpdate = true; }); }); }
+    const q = NIGHT.on ? Math.round(Math.min(1, c / 1.5) * 20) / 20 : 0, key = curEra + NIGHT.on + state.dark + B3D.shellEras.length + '/' + q; if (key === last) return; last = key; const on = !state.dark && B3D.shellEras.includes(curEra), t = NIGHT.on ? TONE.night : TONE[curEra];
+    leaf.forEach(([m, k0, s, b]) => { const k = s && !b ? k0 * (1 - .66 * q) : k0; m.visible = on; m.material.color.setRGB(t[s][0] * k, t[s][1] * k, t[s][2] * k); if (b) m.material.color.multiply(b); }); });   // 밤에 문이 안으로 열리면 바깥 등불에서 멀어지고 비껴 서므로 그만큼 어둡게
+}).catch(e => console.warn('뒷문', e && e.message));
 // 밤 등불: 네모 상자 대신 유리 등으로 바꾸고, 바닥과 뒷문 둘레에 은은한 불빛을 깔아요
 {
   const iron = new THREE.MeshLambertMaterial({ color: 0x2b2824 }), warm = canvasTex(64, 64, (g, w, h) => { const r = g.createLinearGradient(0, 0, 0, h); r.addColorStop(0, '#f2a54a'); r.addColorStop(.45, '#fff3cf'); r.addColorStop(1, '#f0a044'); g.fillStyle = r; g.fillRect(0, 0, w, h); });
@@ -512,11 +535,58 @@ B3D.job.door = B3D.job.old.then(() => {
     C(R * .17, '#d5d9dc'); g.strokeStyle = '#a9afb3'; g.lineWidth = 2; for (let i = 0; i < 7; i++) { g.beginPath(); g.moveTo(w * .85, h * (.2 + i * .035)); g.lineTo(w * .95, h * (.2 + i * .035)); g.stroke(); }
     g.fillStyle = '#f7f8f8'; g.fillRect(w * .85, h * .58, w * .1, h * .13); g.fillStyle = '#9ba2a7'; for (let i = 0; i < 4; i++) g.fillRect(w * .862, h * (.6 + i * .025), w * (i === 3 ? .04 : .075), 1.6); g.fillStyle = '#8d9398'; g.fillRect(0, h - 9, w, 9); });
   const m = new THREE.MeshLambertMaterial({ map: face }), near = (a, c) => Math.abs(a - c) < .01;
-  scene.children.forEach(o => { const q = o.isMesh && o.geometry.type === 'CircleGeometry' && o.geometry.parameters; if (!q || !near(q.radius, .26) || !near(o.position.z, -6.63)) return; o.geometry = new THREE.PlaneGeometry(.846, .746); o.position.y -= .02; o.position.z = -6.6275; o.material = m; });
+  scene.children.forEach(o => { const q = o.isMesh && o.geometry.type === 'CircleGeometry' && o.geometry.parameters; if (!q || !near(q.radius, .26) || !near(o.position.z, -6.7)) return; o.geometry = new THREE.PlaneGeometry(.846, .746); o.position.y -= .02; o.position.z = -6.6975; o.material = m; });
 }
 
 // 넓은 화면의 첫 화면에서는 1관이 글에 가리지 않게 오른쪽으로 옮겨 보여요
 { let was = false; POST.push(() => { const on = state.mode === 'orbit' && !$('startScreen').hidden && innerWidth >= 900 && innerWidth / innerHeight >= 1.25; if (on) { camera.setViewOffset(innerWidth, innerHeight, -Math.round(innerWidth * .2), 0, innerWidth, innerHeight); was = true; } else if (was) { camera.clearViewOffset(); was = false; } }); }
+
+/* ---------- 6-2. 자리 바로잡기: 새 모형과 어긋나거나 겹치던 원래 물체들 ---------- */
+{
+  const near = (a, b, e = .02) => Math.abs(a - b) < e, gp = o => o.geometry && o.geometry.parameters || {}, OLD = ['y1919', 'y1944'], WAR = ['y1944'], NOW = ['present'], ALL = OLD.concat(NOW), hex = o => o.material && o.material.color ? o.material.color.getHex() : -1;
+  const text = o => o.isMesh && o.geometry.type === 'PlaneGeometry' && o.material.map, box = (w, h, d, c, x, y, z, eras) => { const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), new THREE.MeshLambertMaterial({ color: c })); m.position.set(x, y, z); m.raycast = () => {}; scene.add(m); regEra(m, eras); return m; };
+  // 괘종시계 바늘: 숫자판 앞에, 테두리 안쪽 길이로
+  { const shape = P => { const s = new THREE.Shape(); P.forEach(([x, y], i) => i ? s.lineTo(x, y) : s.moveTo(x, y)); return new THREE.ShapeGeometry(s); }, set = (g, P, z) => g.children.forEach(c => { c.geometry = shape(P); c.position.set(0, 0, z); });
+    clockHands.position.set(-9.4575, 1.765, 5.4); set(minH, [[-.0035, -.032], [.0035, -.032], [.0048, .05], [.0036, .112], [0, .143], [-.0036, .112], [-.0048, .05]], .0036); set(hrH, [[-.005, -.024], [.005, -.024], [.0062, .045], [.0095, .066], [0, .098], [-.0095, .066], [-.0062, .045]], .0016);
+    clockHands.children.forEach(c => { if (c.isMesh) { c.position.z = .0052; c.scale.setScalar(.8); } }); }
+  // 2층 창문: 새 창과 전시 가벽이 있으니 누르기 판정용으로만
+  if (interactables.window) B3D.hide(interactables.window.obj, ALL);
+  // 표지판 뒤판
+  box(1.27, .36, .012, 0x3a2618, 6.8, 1.345, 4.4085, OLD); { const m = box(.013, .36, .87, 0x3a2618, 1.7755, 4.52, -3.1, ALL); m.userData.batch = true; }
+  // 계단 앞 줄: 한쪽은 둥근 놋쇠 기둥, 문틀에 파묻히던 쪽은 문틀에 단 놋쇠 걸쇠로
+  { const br = new THREE.MeshPhongMaterial({ color: 0x8c6d34, specular: 0x5c4a28, shininess: 36 }), spin = (P, n) => new THREE.LatheGeometry(P.map(p => new THREE.Vector2(p[0], p[1])), n);
+    doors.rope.children.forEach(o => { const q = gp(o); if (!o.geometry) return; if (o.geometry.type === 'BoxGeometry' && near(q.height, .9)) { o.material = br; if (o.position.z < -5.1) o.geometry = spin([[0, -.42], [.135, -.42], [.135, -.405], [.05, -.38], [.022, -.36], [.02, .33], [.032, .345], [.032, .375], [.018, .39], [.034, .425], [.03, .455], [0, .47]], 18); else { o.geometry = spin([[0, 0], [.046, 0], [.046, .007], [.02, .013], [.016, .038], [.036, .044], [.036, .062], [0, .066]], 16); o.rotation.x = -Math.PI / 2; o.position.set(4.0, .8, -4.654); } }
+      else if (o.geometry.type === 'CylinderGeometry') { o.scale.set(.75, .885, .75); o.position.z = -5.15; } }); }
+  // 벽보 · 게시판을 벽에 붙이고, 1944년 소품은 새 모형으로
+  const G44 = scene.children.find(o => o.isGroup && o.children.some(c => near(gp(c).radiusTop, .006, .0005) && near(gp(c).height, .9)) && o.children.some(text));
+  if (G44) G44.children.forEach(c => { if (!text(c)) { B3D.hide(c, WAR); return; } const p = c.position; if (near(gp(c).width, .36)) p.set(-2.8425, 1.33, -2.16); else if (Math.abs(p.x) > 9) p.x = Math.sign(p.x) * 9.8425; else if (near(p.x, -3.18, .01)) p.x = -3.1575; else p.x = Math.sign(p.x) * 2.8425; });
+  scene.children.forEach(o => { const p = o.position, q = gp(o);
+    if (o.isMesh && near(q.radiusTop, .13, .001) && near(q.radiusBottom, .1, .001) && near(q.height, .26, .001) && hex(o) === 0x8a2a20) B3D.hide(o, WAR);
+    else if (text(o) && near(q.width, .16, .001) && near(q.height, .08, .001)) { o.geometry = new THREE.CylinderGeometry(.1235, .1145, .08, 10, 1, true, -.6, 1.2); p.y += p.y < 2 ? .03 : 0; p.z -= .14; }   // 양동이 이름표: 둥근 면을 따라 감아요
+    else if (text(o) && near(p.x, 2.84, .005) && near(p.z, 3.8)) p.x = 2.8425;
+    else if (o.isGroup && near(p.x, 8.6) && near(p.z, -4.4)) o.children.forEach(c => { if (text(c)) c.position.set(0, .235, .2275); else B3D.hide(c, WAR); });
+    else if (o.isGroup && near(p.z, 9.4) && (near(p.x, -4.6) || near(p.x, 2.9))) { o.userData.bags = 1; B3D.hide(o, WAR); }
+    // 유리장: 비석 끝까지 덮어요
+    });
+  mxRoot.traverse(o => { const q = gp(o); if (!o.isMesh || o.geometry.type !== 'BoxGeometry' || !o.material.transparent) return; const s = near(q.width, .74, .001) && near(q.depth, .453, .002) ? (near(q.height, .625, .002) ? 1.42 : 1.27) : near(q.width, .76, .001) && near(q.height, .675, .002) ? 1.46 : 0; if (s) { const lo = o.position.y - q.height / 2; o.scale.y = s / q.height; o.position.y = lo + s / 2; } });
+  // 현관 앞 모래주머니: 방 안 모래주머니와 같은 모양
+  B3D.job.old.then(ok => { const S = B3D.sets.old, m = ok && S && S.all.find(o => o.userData.tag === '#war' && o.userData.cls === 'cloth' && o.userData.room === '2E'); if (!m) return; const L = [];
+    for (const [x, z, f] of [[-4.05, 10.25, 0], [4.05, 10.25, 1]]) S.all.filter(o => o.userData.tag === '#war' && o.userData.room === '2E' && /^(cloth|plain)$/.test(o.userData.cls)).forEach(o => { const a = o.geometry.attributes.position, ix = o.geometry.index.array, I = []; for (let i = 0; i < ix.length; i += 3) if (a.getY(ix[i]) < 4.75 && a.getZ(ix[i]) < -4.9 && a.getX(ix[i]) > 7) I.push(ix[i], ix[i + 1], ix[i + 2]); if (!I.length) return; const g = new THREE.BufferGeometry(); Object.keys(o.geometry.attributes).forEach(k => g.setAttribute(k, o.geometry.attributes[k])); g.setIndex(I); const q = new THREE.Mesh(g, o.material); q.position.set(x - (f ? -1 : 1) * 8.55, -4, z + (f ? -5.42 : 5.42)); if (f) q.rotation.y = Math.PI; g.computeBoundingSphere(); q.raycast = () => {}; q.castShadow = true; q.userData.batch = true; scene.add(q); L.push(q); });
+    if (L.length) { regEra(L, WAR); setEra(curEra); } });
+  // 지금 정문: 새 벽돌 기둥이 서면 옛 담 기둥은 치워요
+  regEra(scene.children.filter(o => o.isMesh && near(o.position.z, 22, .01) && near(Math.abs(o.position.x), 1.8, .01) && (near(gp(o).width, .6, .001) || near(gp(o).width, .72, .001))), OLD);
+  // 뒤뜰 길: 뒷문에서 방공호 출구까지, 입구까지 이어서
+  { const front = scene.children.find(o => o.isMesh && o.geometry.type === 'PlaneGeometry' && near(gp(o).width, 3.2) && near(gp(o).height, 12)), P = scene.children.filter(o => o.isMesh && o.geometry.type === 'PlaneGeometry' && near(gp(o).width, 1.6) && near(gp(o).height, 6) && near(o.position.z, TZ + 3.2));
+    if (front && P.length) { const u = front.geometry.attributes.uv; let mu = 0, mv = 0; for (let i = 0; i < u.count; i++) { mu = Math.max(mu, u.getX(i)); mv = Math.max(mv, u.getY(i)); } const slab = (w, d, x, z, turn) => { const g = new THREE.PlaneGeometry(w, d), a = g.attributes.uv; for (let i = 0; i < a.count; i++) { const s = a.getX(i) * w, t = a.getY(i) * d; a.setXY(i, (turn ? t : s) * mu / 3.2, (turn ? s : t) * mv / 12); } const m = new THREE.Mesh(g, front.material); m.rotation.x = -Math.PI / 2; m.position.set(x, .011, z); m.receiveShadow = true; m.raycast = () => {}; scene.add(m); return m; };
+      P.forEach(o => { o.visible = false; ERA_REG.forEach(e => { const i = e.objs.indexOf(o); if (i >= 0) e.objs.splice(i, 1); }); }); regEra([slab(1.7, -TZ - 6.95, 0, (TZ - 6.55) / 2 - .0, 0), slab(1.7, 6, -9.6, TZ + 3.2, 0), slab(7.9, 1.7, -4.8, TZ + 5.35, 1)], NOW); } }
+  // 지금 방공호: 새 등(받침 · 철망)과 벽을 따라 늘인 전선이 들어오면 원래 전구와 허공을 가르던 선은 치워요
+  scene.children.forEach(o => { if (!o.isMesh || o.position.z > TZ) return; const q = gp(o), c = hex(o); if (c === 0xffb35a && near(q.radius, .06, .001) || c === 0x2a2420 && (near(q.height, .04, .001) && near(q.depth, .12, .001) || near(q.height, .012, .001) && q.width > 5)) B3D.hide(o, NOW, 'cave'); });
+  // 탈출구 팻말을 새 나무 문에 붙이기
+  exitDoor.children.forEach(o => { if (o.isMesh && o.geometry.type === 'PlaneGeometry') o.position.z -= .031; });
+  // 안내판을 가리던 덤불
+  { const b = new THREE.Box3(), c = new THREE.Vector3(); scene.children.forEach(o => { if (!o.isMesh || gp(o).width || !o.geometry.attributes.position || o.isInstancedMesh || o.position.z > -15 && o.position.lengthSq() > 0) return; b.setFromObject(o); b.getCenter(c); if (near(c.x, 3.72, .25) && near(c.z, -20.66, .25) && b.max.y < 1.6) regEra(o, OLD); }); }
+  setEra(curEra);
+}
 
 /* ---------- 7. 옛 거울 · 서고 · 방공호 입구 ---------- */
 // 옛 거울: 방 묶음에 함께 구워 두었어요. 서랍만 원래 서랍을 따라 움직여요
@@ -539,7 +609,7 @@ B3D.job.now.then(() => { const m = B3D.mirrors.find(x => x.set === 'now'); if (!
   B3D.job.store = Promise.all([B3D.addLit('store', 'store.rbm'), B3D.tex('b3_wood').ready]).then(([S]) => { B3D.applyCover();
     const T = t => S.byTag[t] || [], put = (t, to, x = 0, y = 0, z = 0) => T(t).forEach(o => { if (to) { S.g.remove(o); to.add(o); } o.position.set(x, y, z); o.updateMatrix(); o.receiveShadow = true; });
     const V = { vertexColors: true }, inner = { plain: B3D.basic(V), lwood: B3D.basic({ map: B3D.tex('b3_wood'), ...V }), bulb: B3D.basic(V), bulbin: B3D.basic(V) }; T('si').forEach(o => { o.material = inner[o.userData.cls] || inner.plain; });
-    T('st').forEach(o => { o.material = inner[o.userData.cls] || inner.plain; }); if (plate) plate.position.z += .05; if (note) note.material = B3D.basic({ map: note.material.map, color: 0xe2cfa4 }); WARM.add(T('si').concat(T('st')));
+    T('st').forEach(o => { o.material = inner[o.userData.cls] || inner.plain; }); if (plate) { plate.position.z += .05; const q = plate.geometry.parameters, b = new THREE.Mesh(new THREE.BoxGeometry(q.width + .06, q.height + .06, .3), new THREE.MeshLambertMaterial({ color: 0x2b211a })); b.position.z = -.153; b.raycast = () => {}; b.userData.batch = true; b.layers.mask = plate.layers.mask; plate.add(b); } if (note) note.material = B3D.basic({ map: note.material.map, color: 0xe2cfa4 }); WARM.add(T('si').concat(T('st')));
     if (sq) { put('so', null, sq.position.x, 0, sq.position.z); put('si', null, sq.position.x, 0, sq.position.z); T('so').forEach(o => { o.castShadow = true; }); put('sd', pv); if (tg) put('st', tg); sq.children.forEach(o => { if (o.isPointLight) o.visible = false; }); }
     else ['so', 'si', 'sd', 'st'].forEach(t => T(t).forEach(o => S.g.remove(o)));
     if (rail) put('gg', gate, rail.position.x, 0, rail.position.z); if (box) put('gl', gate, box.position.x, box.position.y, box.position.z); put('gx', exitDoor, leafX);
@@ -552,7 +622,7 @@ B3D.job.now.then(() => { const m = B3D.mirrors.find(x => x.set === 'now'); if (!
     g.shadowColor = 'rgba(12,8,5,.75)'; g.shadowBlur = 9; put(0, 0, 'rgba(24,17,11,.9)'); g.shadowBlur = 0; put(3.5, 4, 'rgba(255,238,204,.62)'); put(-3.5, -4, 'rgba(14,9,6,.95)'); put(0, 0, '#dcc79c');
     g.globalCompositeOperation = 'source-atop'; for (let i = 0; i < 520; i++) { g.fillStyle = R() < .55 ? `rgba(70,54,36,${R() * .34})` : `rgba(255,246,220,${R() * .3})`; g.save(); g.translate(R() * 256, R() * 256); g.rotate(-.9 + R() * .5); g.fillRect(0, 0, 3 + R() * 13, 1 + R() * 1.8); g.restore(); }
     g.globalCompositeOperation = 'destination-out'; for (let i = 0; i < 150; i++) { g.fillStyle = `rgba(0,0,0,${.2 + R() * .5})`; g.beginPath(); g.arc(R() * 256, R() * 256, .6 + R() * 2.1, 0, 7); g.fill(); } g.globalCompositeOperation = 'source-over'; return c; };
-  const word = Array.isArray(CONFIG.tunnelWord) ? CONFIG.tunnelWord : [...CONFIG.tunnelWord]; const cut = () => { letterMeshes.forEach((m, i) => { const t = new THREE.CanvasTexture(carve(word[i])), o = m.material; t.anisotropy = 4; t.encoding = o.map ? o.map.encoding : t.encoding; const n = new THREE.MeshPhongMaterial({ map: t, transparent: true, depthWrite: false, shininess: 6, specular: 0x14100c, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2, color: 0xb3a68e }); n.emissive.copy(o.emissive || new THREE.Color(0x120d08)); m.material = n; if (!m.userData.cut) { m.userData.cut = 1; B3D.hide(m, ['y1919', 'y1944'], 'cave'); const q = new THREE.Mesh(m.geometry, n); q.raycast = () => {}; q.position.z = -.055; q.layers.mask = m.layers.mask & (1 | 1 << 30) ? 1 : m.layers.mask; m.add(q); } }); B3D.applyCover(); LAYV.v++; };
+  const word = Array.isArray(CONFIG.tunnelWord) ? CONFIG.tunnelWord : [...CONFIG.tunnelWord]; const cut = () => { letterMeshes.forEach((m, i) => { const t = new THREE.CanvasTexture(carve(word[i])), o = m.material; t.anisotropy = 4; t.encoding = o.map ? o.map.encoding : t.encoding; const n = new THREE.MeshPhongMaterial({ map: t, transparent: true, depthWrite: false, shininess: 6, specular: 0x14100c, polygonOffset: true, polygonOffsetFactor: 0, polygonOffsetUnits: -3, color: 0xb3a68e }); n.emissive.copy(o.emissive || new THREE.Color(0x120d08)); m.material = n; if (!m.userData.cut) { m.userData.cut = 1; B3D.hide(m, ['y1919', 'y1944'], 'cave'); const q = new THREE.Mesh(m.geometry, n); q.raycast = () => {}; q.position.z = -.055; q.layers.mask = m.layers.mask & (1 | 1 << 30) ? 1 : m.layers.mask; m.add(q); } }); B3D.applyCover(); LAYV.v++; };
   // 글꼴이 들어온 뒤에, 굴 모형이 있을 때만(없으면 원래 판 그대로)
   B3D.job.cave.then(() => { if (!B3D.sets.cave) return; const go = () => setTimeout(cut, 0); try { document.fonts.load('700 40px "Gowun Batang"', word.join('')).then(go, go); } catch (e) { go(); } });
   // 손전등: 가운데가 하얗게 타지 않고 가장자리가 부드럽게 번지게
@@ -588,17 +658,17 @@ const WARM = (() => {
 })();
 // 보이지 않는 곳 건너뛰기: 밖에 있으면 방 안 물건을, 방에 있으면 다른 층과 굴 속을 그리지 않아요(누르기 · 충돌 · 이야기는 그대로)
 const VIEW = (() => {
-  const bb = new THREE.Box3(), c = new THREE.Vector3(), zones = new WeakMap(), P = { loose: [], cut: [], key: '' }, S = { in: false, tun: false, all: true, lv: 1, hall: false, side: 'H' };
+  const bb = new THREE.Box3(), c = new THREE.Vector3(), zones = new WeakMap(), P = { loose: [], cut: [], key: '' }, S = { in: false, tun: false, all: true, lv: 1, hall: false, side: 'H', peek: '' };
   const at = b => { b.getCenter(c); if (b.max.z < TZ - .2 && b.max.y < 4.4) return 'T'; if (b.min.x < -10.05 || b.max.x > 10.05 || b.min.z < -5.99 || b.max.z > (b.min.x > -3.05 && b.max.x < 3.05 ? 7.42 : 5.99) || b.min.y < -.3 || b.max.y > 8.06) return '';
     const lv = c.y > 3.9 ? '2' : '1', r = x => x < -3.02 ? 'W' : x > 3.02 ? 'E' : 'H', p = r(b.min.x + .05), q = r(b.max.x - .05); if (b.min.y < 3.7 && b.max.y > 4.3) return p === 'H' && q === 'H' ? '0H' : ''; return lv + (p === q ? p : '*'); };
   const free = new Set(); const roam = o => o && o.traverse && o.traverse(k => free.add(k)); [typeof marker !== 'undefined' && marker, typeof boy !== 'undefined' && boy, typeof passing !== 'undefined' && passing, camera, skyDome].forEach(roam); FIGS.forEach(F => roam(F.g)); Object.values(doors).forEach(d => { roam(d.pivot); roam(d.g); });
   const zone = o => { if (free.has(o)) return ''; let z = zones.get(o); if (z !== undefined && !o._dyn) return z; if (o.isInstancedMesh || !o.isSprite && !o.geometry) z = ''; else { o.updateWorldMatrix(true, false); if (o.isSprite) { c.setFromMatrixPosition(o.matrixWorld); bb.min.copy(c).addScalar(-.3); bb.max.copy(c).addScalar(.3); if (o.scale.x > 3) bb.min.x -= 99; } else { if (!o.geometry.boundingBox) o.geometry.computeBoundingBox(); bb.copy(o.geometry.boundingBox).applyMatrix4(o.matrixWorld); } z = bb.isEmpty() ? '' : at(bb); } zones.set(o, z); return z; };
-  const sees = z => { if (!z) return true; if (S.all) return true; if (z === 'T') return S.tun; if (S.in) return z[0] === '0' || +z[0] === S.lv || S.hall && (z[1] === 'H' || z[1] === '*'); return S.open && (z[1] === 'H' || z[1] === '*' || z[0] === '1' && S.side.includes(z[1])); };
+  const sees = z => { if (!z) return true; if (S.all) return true; if (z === 'T') return S.tun; if (S.in) return z[0] === '0' || +z[0] === S.lv || S.hall && (z[1] === 'H' || z[1] === '*') || S.peek !== '' && z[0] === S.peek[0] && (z[1] === S.peek[1] || z[1] === '*'); return S.open && (z[1] === 'H' || z[1] === '*' || z[0] === '1' && S.side.includes(z[1])); };
   const point = p => { bb.min.copy(p).addScalar(-.3); bb.max.copy(p).addScalar(.3); return at(bb); };
   const recut = () => { P.cut = P.loose.filter(x => !sees(x.z)).map(x => x.o); };
   const scan = () => { P.loose = []; const walk = o => { if (o.name && o.name.startsWith('b3d-') || free.has(o)) return; if ((o.isMesh || o.isSprite || o.isLine || o.isPoints) && o._hm === undefined && !o.userData.zoned) { const z = zone(o); if (z) P.loose.push({ o, z }); } o.children.forEach(walk); }; scene.children.forEach(walk); recut(); };
-  const set = () => { const p = camera.position, inb = Math.abs(p.x) < 10.1 && p.z > -6.1 && p.z < 7.6 && p.y > -.5 && p.y < 8.1 && !state.dark; S.in = inb; S.lv = p.y > 4.1 ? 2 : 1; S.hall = Math.abs(p.x) < 3.2; S.all = !B3D.extOn || state.mode === 'cameo' || state.mode === 'ret'; const front = p.z > 0, d = front ? p.z - 7.5 : -6 - p.z, m = front ? .235 : .286; S.open = (front ? doors.front.cur : doors.back.cur) > .02;
-    S.side = 'H' + (1 + p.x > m * d ? 'W' : '') + (1 - p.x > m * d ? 'E' : ''); S.tun = state.dark || !inb && (p.z < -5.8 || Math.abs(p.x) > 9.9) || inb && S.hall && doors.back.cur > .02; const k = [S.in, S.lv, S.hall, S.all, S.open, S.side, S.tun].join(); if (k !== P.key) { P.key = k; recut(); return true; } return false; };
+  const set = () => { const p = camera.position, inb = Math.abs(p.x) < 10.1 && p.z > -6.1 && p.z < 7.6 && p.y > -.5 && p.y < 8.1 && !state.dark; S.in = inb; S.lv = p.y > 4.1 ? 2 : 1; S.hall = Math.abs(p.x) < 3.2; S.peek = inb && B3D.peek ? B3D.peek() : ''; S.all = !B3D.extOn || state.mode === 'cameo' || state.mode === 'ret'; const front = p.z > 0, d = front ? p.z - 7.5 : -6 - p.z, m = front ? .235 : .286; S.open = (front ? doors.front.cur : doors.back.cur) > .02;
+    S.side = 'H' + (1 + p.x > m * d ? 'W' : '') + (1 - p.x > m * d ? 'E' : ''); S.tun = state.dark || !inb && (p.z < -5.8 || Math.abs(p.x) > 9.9) || inb && S.hall && doors.back.cur > .02; const k = [S.in, S.lv, S.hall, S.all, S.open, S.side, S.tun, S.peek].join(); if (k !== P.key) { P.key = k; recut(); return true; } return false; };
   let next = 0; POST.push(() => { set(); const t = performance.now(); if (t > next) { next = t + 4000; if (!P.n || state.mode !== 'play' || state.modal) { P.n = 1; scan(); } } });
   // 그리는 동안에만 잠깐 감췄다가 되돌려요
   const _r = renderer.render; renderer.render = function (s, cam) { if (s !== scene) return _r.apply(this, arguments); const hid = []; if (cam === camera) { scene.updateMatrixWorld(); LAMP6.set(); CROWD.draw(); scene.autoUpdate = false; } const all = scene.children, live = LIVE.get(), had = live.length; for (const o of P.cut) if (o.visible) { o.visible = false; hid.push(o); } scene.children = live; try { return _r.apply(this, arguments); } finally { scene.children = all; if (live.length > had) all.push(...live.splice(had)); scene.autoUpdate = true; for (const o of hid) o.visible = true; } };
@@ -623,7 +693,7 @@ const FLAT = (() => {
   let ver = 0, built = -1, n = 0, O = [], P = [], Q = [], S = [], up = null, auto = null, cam = null, hot = null, C = null; const proto = THREE.Object3D.prototype, full = proto.updateMatrixWorld;
   for (const k of ['add', 'remove', 'attach', 'clear']) { const f = proto[k]; if (f) proto[k] = function () { ver++; return f.apply(this, arguments); }; }
   const build = () => { built = ver; const old = new Map(); for (let i = 0; i < n; i++) old.set(O[i], i); const C0 = C; O = []; const U = []; const walk = (o, p) => { const i = O.push(o) - 1; U.push(p); for (const c of o.children) walk(c, i); }; walk(scene, -1); n = O.length; P = O.map(o => o.position); Q = O.map(o => o.quaternion); S = O.map(o => o.scale); up = Int32Array.from(U); auto = Uint8Array.from(O, o => o.matrixAutoUpdate ? 1 : 0); cam = Uint8Array.from(O, o => o.isCamera ? 1 : 0); hot = new Uint8Array(n); C = new Float64Array(n * 10).fill(NaN);
-    for (let i = 0; i < n; i++) { const j = old.get(O[i]); if (j !== undefined && O[i]._up === O[i].parent) for (let k = 0; k < 10; k++) C[i * 10 + k] = C0[j * 10 + k]; O[i]._up = O[i].parent; } };
+    for (let i = 0; i < n; i++) { const j = old.get(O[i]); if (j !== undefined && O[i]._up === O[i].parent) for (let k = 0; k < 10; k++) C[i * 10 + k] = C0[j * 10 + k]; else O[i].matrixWorldNeedsUpdate = true; O[i]._up = O[i].parent; } };
   const run = force => { if (ver !== built) build(); if (force) hot.fill(1);
     for (let i = 0; i < n; i++) { const p = P[i], q = Q[i], s = S[i], k = i * 10; let h = force || i && hot[up[i]] ? 1 : 0, o = null;
       if (auto[i]) { if (C[k] !== p.x || C[k + 1] !== p.y || C[k + 2] !== p.z || C[k + 3] !== q._x || C[k + 4] !== q._y || C[k + 5] !== q._z || C[k + 6] !== q._w || C[k + 7] !== s.x || C[k + 8] !== s.y || C[k + 9] !== s.z) { C[k] = p.x; C[k + 1] = p.y; C[k + 2] = p.z; C[k + 3] = q._x; C[k + 4] = q._y; C[k + 5] = q._z; C[k + 6] = q._w; C[k + 7] = s.x; C[k + 8] = s.y; C[k + 9] = s.z; o = O[i]; o.updateMatrix(); h = 1; } }
